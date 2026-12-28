@@ -1,31 +1,73 @@
-# Overview
-pcat is a versatile command-line network utility used for debugging, file transfer, and creating arbitrary connections.
+# pcat
 
-Besides creating arbitrary TCP and UDP connections, pcat has a built-in port scanning feature, allowing you to view open and closed ports on a provided host.
+A network tool for connections, chatting and port scanning, inspired by netcat, in C.
 
-pcat is directly inspired by the netcat utility which fulfills a similar role. The name pcat is a portmanteau of the words "packet" and "concatenate", similar to ncat which arises from the words "network" and "concatenate".
+**Created:** 7 July 2026 or earlier  
+**Last changed:** 7 July 2026
 
-# Dependencies
-Building the pcat binary requires no more dependencies than the C standard library. The build process will not work for operating systems other than *NIX based ones.
-# Installation
-Installation requires two steps:
-### 1. Installing Build Dependencies
-Install the dependencies listed in the previous section.
-### 2. Installing pcat
-Clone the repository, move into the newly created repository, and run the **make build** command:
+> **Status:** Unfinished. TCP connections, chat and TCP scans work. Listening over UDP and the other scans don't yet.
+
+## About
+
+pcat can connect to a host, wait for connections, run a small chat server and find open ports. The scanner tries up to 1000 ports at the same time. It uses normal connections, so it doesn't need root, but it's slower than a SYN scan.
+
+The name combines "packet" and "concatenate", like ncat combines "network" and "concatenate".
+
+## Tools and libraries
+
+- GCC and Make
+- C standard library
+- Linux
+
+## Building
+
 ```
 git clone https://github.com/sewmo/pcat.git
 cd pcat
-make build
-./pcat
+mkdir -p build
+make
 ```
-Executable options can be listed by running the following:
-```
-./pcat -h
-```
-# Technical Overview
-The executable can be provided with options that are listed via the **./pcat -h** command. TCP and UDP connections can be made to hosts by providing their IP address. Moreover, pcat can also act as a TCP server, allowing connections to be established.
 
-The port scanning feature will list open and closed ports on a given host. Only one type of scan is implemented thus far, the TCP scan. This scan makes use of high-level system calls to determine the state of the port, meaning it isn't the fastest. In the future, I plan to add more scan types, such as UDP and SYN scans.
-# Notes
-The project is not yet finished.
+## Usage
+
+```
+$ ./pcat example.com 80              # connect to a host
+$ ./pcat -l 1337                     # wait for a connection
+$ ./pcat -c -k 1337                  # start a chat server
+$ ./pcat -sT -r 1-1024 192.0.2.1     # scan ports
+```
+
+| Option | Meaning |
+|---|---|
+| `-l` | Listen for a connection |
+| `-k` | Keep listening, and accept several connections |
+| `-c` | Chat server. Messages are passed on to all other clients |
+| `-m <number>` | Maximum number of connections |
+| `-u` | Use UDP when connecting |
+| `-o <file>` | Save received data to a file |
+| `-sT` | TCP scan |
+| `-r <first-last>` | Ports to scan |
+| `-a <address>` | Source address |
+| `-v` | More output. Can be repeated up to three times |
+| `-z` | Print the configuration |
+| `-h` | List all options |
+
+The default port is 1337. Only scan computers that you own or have permission to test.
+
+## To do
+
+- SYN and UDP scans. `-sS` and `-sU` are accepted, but do nothing.
+- Listening over UDP.
+- Ping.
+- Showing which service usually runs on an open port.
+- Running the server in the background.
+
+## Known bugs
+
+- The last port of a range isn't scanned.
+- `-s` doesn't set the source port. `-p`, which is listed as ping, sets it instead.
+- Files saved with `-o` are filled up with empty bytes, so file transfers don't give an exact copy.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
