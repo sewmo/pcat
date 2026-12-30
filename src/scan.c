@@ -92,7 +92,7 @@ void scan_tcp(struct pcat_config *config) {
     
     int cnt = 0;
     int opens = 0;
-    int timeout = 50;
+    int timeout = 200;
     int limit = 1000;
     int pnums[limit];
     struct pollfd pfds[limit];
@@ -110,7 +110,7 @@ void scan_tcp(struct pcat_config *config) {
         ((struct sockaddr_in *)&addr)->sin_port = htons(port);
       } else if (ipv6) {
         ((struct sockaddr_in6 *)&addr)->sin6_port = htons(port);
-      }  
+      }
 
       if (ipv4) {
         sockfd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -128,10 +128,12 @@ void scan_tcp(struct pcat_config *config) {
       if (connect(sockfd, (struct sockaddr *)&addr, sizeof(sockaddr)) == 0) {
         opens++;
         printf("pcat: Port %d - Open\n", port);
+        close(sockfd);
       } else {
         if (errno != EINPROGRESS) {
           if (config->verbosity >= 1)
             printf("pcat: Port %d - Closed\n", port);
+          close(sockfd);
         } else { 
           pnums[cnt] = port;
           pfds[cnt].fd = sockfd;

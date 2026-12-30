@@ -11,6 +11,19 @@
 #include <poll.h>
 #include "../include/funcs.h"
 
+// INFO: Removes an item from a descriptor array (pfds) of length (count), located at the specified position (index).
+// NOTE: This does NOT close the socket, it only removes it from the array. Save the socket's number to close it after.
+void remove_fd(struct pollfd *pfds, int index, int *count) {
+  for (int j = index; j < *count-1; j++) {
+    pfds[j].fd = pfds[j+1].fd;
+    pfds[j].events = pfds[j+1].events;
+    pfds[j].revents = pfds[j+1].revents;
+  }
+  pfds[*count-1].fd = -1;
+  pfds[*count-1].events = POLLIN;
+  *count = *count - 1;
+}
+
 /* INFO: Appends the specified buffer (buf) of length (len) to the file (file). */
 void save_to_file(char *file, char *buf, int len) {
   FILE *stream;
@@ -202,10 +215,15 @@ void process_listen(struct pcat_config *config, int sockfd) {
         printf("pcat: Reading from standard input.\n");
       memset(send_buf, 0, sizeof(send_buf));
       send_len = read(STDIN_FILENO, send_buf, sizeof(send_buf));
+      if (send_len == -1) {
+        if (config->verbosity >= 2) fprintf(stderr, "An error occured when reading from standard input! Skipping message.");
+        send_len = 0;
+      }
     }
 
     // New connection pending;
     if (pfds[1].revents & POLLIN) {
+      // Accept the socket.
       addrlen = sizeof(newaddr);
       newsock = accept(sockfd, (struct sockaddr *)&newaddr, &addrlen);
       if (newsock == -1) {
@@ -217,10 +235,13 @@ void process_listen(struct pcat_config *config, int sockfd) {
         char *ip = inet_ntoa(newaddr.sin_addr);
         printf("pcat: New connection from %s:%d.\n", ip, ntohs(newaddr.sin_port));
       }
+
+      // Are there too many connections? If so, skip adding it to the array and close the connection.
       if (count >= nfds) {
         if (config->verbosity >= 1)
           printf("pcat: Rejecting client connection attempt - maximum connections reached.\n");
         count = nfds;
+        close(newsock);
       } else {
         pfds[count].fd = newsock;
         pfds[count].events = POLLIN | POLLOUT;
@@ -241,36 +262,45 @@ void process_listen(struct pcat_config *config, int sockfd) {
         if (config->verbosity >= 3)
           printf("pcat: Receiving message from client #%d.\n", i-1);
         memset(recv_buf, 0, sizeof(recv_buf));
-        rv = recv(pfds[i].fd, recv_buf, sizeof(recv_buf), 0);
-        if (rv == -1) {
+        // Note: recv_len is the number of bytes received.
+        ssize_t recv_len = recv(pfds[i].fd, recv_buf, sizeof(recv_buf), 0);
+        if (recv_len == -1) {
           fprintf(stderr, "pcat: Error occured while receiving message from client #%d.\n", i-1);
           perror("(recv)");
-          exit(2);
-        } else if (rv == 0) {
+          // Now, we have to remove the client.
+          int fd_remove = pfds[i].fd;
+          remove_fd(pfds, i, &count);
+          close(fd_remove);
+          if (!config->keep_open)
+            return;
+        } else if (recv_len == 0) {
           if (!config->keep_open) {
             if (config->verbosity >= 1)
               printf("pcat: Client disconnected.\n");
             return;
           }
+          // Algorithm which shifts every client in the array by one, so there are no gaps.
           int fd_remove = pfds[i].fd;
-          for (int j = i; j < count-1; j++) {
-            pfds[j].fd = pfds[j+1].fd;
-            pfds[j].events = pfds[j+1].events;
-            pfds[j].revents = pfds[j+1].revents;
-          }
-          pfds[count-1].fd = -1;
-          pfds[count-1].events = POLLIN;
-          count--;
+          remove_fd(pfds, i, &count);
+          // End of algorithm. Close the socket:
+          close(fd_remove);
           if (config->verbosity >= 3) {
             printf("pcat: Client disconnected, removed file descriptor %d, total file descriptors %d, list:\n", fd_remove, count);
             for (int i = 0; i < count; i++) 
               printf("FD #%d: %d\n", i, pfds[i].fd);
           }
         }
-  
-        printf("%s", recv_buf);
+        // Since the client disconnected, we have to move onto the next socket, without doing any useless steps.
+        if (recv_len <= 0) {
+          // Conceptually: Slot 1 Slot 2 Slot 3 Slot 4 | Slot 3 removed | Slot 4 > Slot 3 | Next iteration processes Slot 4.
+          i--; // The clients were shifted in the array to the left, the next socket to process is here.
+          continue;
+        }
+
+        fwrite(recv_buf, 1, recv_len, stdout);
+        fflush(stdout);
         if (save_output)
-          save_to_file(config->output_file, recv_buf, sizeof(recv_buf));
+          save_to_file(config->output_file, recv_buf, recv_len);
 
         if (config->mode == MODE_CHAT) {
           for (int j = 2; j < count; j++) {
@@ -280,7 +310,7 @@ void process_listen(struct pcat_config *config, int sockfd) {
             if (pfds[j].revents & POLLOUT) {
               if (config->verbosity >= 3)
                 printf("pcat: Echoing message to client #%d.\n", j-1);
-              send_all(pfds[j].fd, recv_buf, sizeof(recv_buf));
+              send_all(pfds[j].fd, recv_buf, recv_len);
             } else {
               if (config->verbosity >= 1) 
                 printf("pcat: Could not echo message to client #%d.\n", j-1);
@@ -295,7 +325,7 @@ void process_listen(struct pcat_config *config, int sockfd) {
       if (pfds[i].revents & POLLOUT) {
         if (config->verbosity >= 3)
           printf("pcat: Sending message to client #%d.\n", i-1);
-        send_all(pfds[i].fd, send_buf, sizeof(send_buf));
+        send_all(pfds[i].fd, send_buf, send_len);
       } else {
         if (config->verbosity >= 1)
           printf("pcat: Could not send message to client #%d.\n", i-1);
@@ -306,6 +336,7 @@ void process_listen(struct pcat_config *config, int sockfd) {
 
 /* INFO: Handles the process of a connected socket. */
 void process_connect(struct pcat_config *config, int sockfd) {
+  int recv_len;
   int send_len = 0;
   char send_buf[2048] = {0};
   char recv_buf[2048] = {0};
@@ -334,29 +365,38 @@ void process_connect(struct pcat_config *config, int sockfd) {
     if (sock_pollin) {
       memset(recv_buf, 0, sizeof(recv_buf));
 
-      rv = recv(sockfd, recv_buf, sizeof(recv_buf), 0);
-      if (rv == -1) {
+      recv_len = recv(sockfd, recv_buf, sizeof(recv_buf), 0);
+      if (recv_len == -1) {
         fprintf(stderr, "pcat: Error occured while receiving message from server.\n");
         perror("(recv)");
         exit(2);
-      } else if (rv == 0) {
+      } else if (recv_len == 0) {
         printf("pcat: Server has terminated the connection.\n");
         break;
       }
 
-      printf("%s", recv_buf);
+      fwrite(recv_buf, 1, recv_len, stdout);
+      fflush(stdout);
+      // Doesn't work for binary data, use fwrite() instead. 
+      // printf("%s", recv_buf);
+
       if (save_output) 
-        save_to_file(config->output_file, recv_buf, sizeof(recv_buf));
+        save_to_file(config->output_file, recv_buf, recv_len);
     }
 
-    if (in_pollin) {
+    if (in_pollin && send_len == 0) {
       memset(send_buf, 0, sizeof(send_buf));
       send_len = read(STDIN_FILENO, send_buf, sizeof(send_buf));
+      if (send_len == -1) {
+        if (config->verbosity >= 2) fprintf(stderr, "An error occured when reading from standard input! Skipping message.");
+        send_len = 0;
+      }
     }
 
     if (sock_pollout) {
-      if (send_len != 0)
+      if (send_len != 0) {
         send_all(sockfd, send_buf, send_len);
+      }
       send_len = 0;
     }
   }
