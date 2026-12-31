@@ -7,6 +7,32 @@
 #include "../include/args.h"
 #include "../include/types.h"
 
+// Checks the argument size against the size of the buffer, if the argument
+// is larger, it exits with code 1.
+void check_arg_size(char *arg, size_t bufsize) {
+  if (strlen(arg) >= bufsize) {
+    fprintf(stderr, "Cannot parse argument '%s', too large!\n", arg);
+    exit(1);
+  }
+}
+
+// Verifies the port argument to check that it is valid. Then, returns it as a
+// long integer value. Will exit if it is not valid.
+long check_port_arg(char *arg) {
+  for (size_t i = 0; i < strlen(arg); i++) {
+    if (!isdigit(arg[i])) {
+      fprintf(stderr, "Cannot parse port argument '%s'! It contains non-digit characters.\n", arg);
+      exit(1);
+    }
+  }
+  long portarg = strtol(arg, NULL, 10);
+  if (portarg <= 0 || portarg >= 65536) {
+    fprintf(stderr, "Cannot parse port argument '%ld'! It is not within the valid port range.\n", portarg);
+    exit(1);
+  }
+  return portarg;
+}
+
 void print_configuration(struct pcat_config *config) {
   printf("Configuration:\n");
   printf("  Output file: %s\n", config->output_file);
@@ -38,7 +64,7 @@ void default_configuration(struct pcat_config *config) {
   config->keep_open = false;
 }
 
-void print_usage() {
+void print_usage(void) {
   printf("Usage:\n");
   printf("  pcat [OPTION]... [ADDRESS]... [PORT]...\n");
   printf("Synopsis:\n");
@@ -107,12 +133,15 @@ void parse_args(int argc, char **argv, struct pcat_config *config) {
         exit(0); break;
       case 'o':
         memset(config->output_file, 0, sizeof(config->output_file));
+        check_arg_size(optarg, sizeof(config->output_file));
         strcpy(config->output_file, optarg);
         break;
       case 'p':
-        config->src_port = strtol(optarg, NULL, 10); break;
+        config->src_port = check_port_arg(optarg);
+        break;
       case 'a':
         memset(config->src_address, 0, sizeof(config->src_address));
+        check_arg_size(optarg, sizeof(config->src_address));
         strcpy(config->src_address, optarg);
         break;
       case 'm':
@@ -161,36 +190,37 @@ void parse_args(int argc, char **argv, struct pcat_config *config) {
         config->scan = SCAN_TCP;
         break;
       case 'r':
-        memset(config->scan_range, 0, sizeof(config->scan_range));
+        memset(config->scan_range, 0, sizeof(config->scan_range)); 
+        check_arg_size(optarg, sizeof(config->scan_range));
         strcpy(config->scan_range, optarg);
         break;
       case '?':
         fprintf(stderr, "pcat: Invalid option passed!\n");
-        print_usage(); 
+        print_usage();
         exit(1); break;
       case ':':
         fprintf(stderr, "pcat: Invalid argument '%s' passed!", optarg);
-        print_usage(); 
+        print_usage();
         exit(1); break;
       case -1:
         if ((argc - 2) != optind && config->mode == MODE_CONNECT) {
           fprintf(stderr, "pcat: An address and a port must be specified in connect mode.\n");
           exit(1); break;
         } else if ((argc - 2) == optind && config->mode == MODE_CONNECT) {
+          check_arg_size(argv[optind], sizeof(config->dest_address));
           strcpy(config->dest_address, argv[optind]);
-          if (isdigit(argv[optind+1][0]) != 0)
-            config->dest_port = strtol(argv[optind+1], NULL, 10);
-          else
-            fprintf(stderr, "pcat: The port argument must contain a positive integer.\n");
+          config->dest_port = check_port_arg(argv[optind+1]);
           parsing = false; break;
         }
         // From this point, we must be in listen or chat mode:
         for (int i = optind; i < argc; i++) {
           // If it contains a dot (IP address) or an ASCII character (hostname/domain):
-          if (strchr(argv[i], '.') != NULL || isdigit(argv[i][0]) == 0) 
+          if (strchr(argv[i], '.') != NULL || isdigit(argv[i][0]) == 0) {
+            check_arg_size(argv[i], sizeof(config->dest_address));
             strcpy(config->dest_address, argv[i]);
-          else
-            config->dest_port = strtol(argv[i], NULL, 10);
+          } else {
+            config->dest_port = check_port_arg(argv[i]);
+          }
         }
         parsing = false; 
         break;
