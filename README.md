@@ -64,9 +64,7 @@ The default port is 1337. Only scan computers that you own or have permission to
 
 ## Known bugs
 
-- The last port of a range isn't scanned.
 - `-s` doesn't set the source port. `-p`, which is listed as ping, sets it instead.
-- Files saved with `-o` are filled up with empty bytes, so file transfers don't give an exact copy.
 
 ## License
 
