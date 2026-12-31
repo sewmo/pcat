@@ -37,22 +37,28 @@ void save_to_file(char *file, char *buf, int len) {
   fclose(stream);
 }
 
-/* INFO: Sends the specified buffer (buf) of length (len) to the socket (fd). */
-void send_all(int fd, char *buf, int len) {
+/* INFO: Sends the specified buffer (buf) of length (len) to the socket (fd). 
+ *       If an error occurs while sending bytes, -1 will be returned.
+ *       Otherwise, 0 is returned if sending was successful. */
+int send_all(int fd, char *buf, int len) {
   size_t bytes_left = len;
   ssize_t bytes_sent;
   const char *ptr = (const char *)buf;
 
   while (bytes_left > 0) {
-    bytes_sent = send(fd, ptr, bytes_left, 0);
+    // NOTE: Sending on a closed connection raises SIGPIPE which kills the process.
+    //       To avoid this, we pass in the MSG_NOSIGNAL flag.
+    bytes_sent = send(fd, ptr, bytes_left, MSG_NOSIGNAL);
     if (bytes_sent < 0) {
-      fprintf(stderr, "pcap: Could not send bytes.\n");
+      fprintf(stderr, "pcat: Could not send bytes.\n");
       perror("(send)");
-      exit(2);
+      return -1;
     }
     bytes_left -= bytes_sent;
     ptr += bytes_sent;
   }
+
+  return 0;
 }
 
 /* INFO: Returns a socket file descriptor that is actively connected to the specified destination address and port. */
@@ -216,7 +222,7 @@ void process_listen(struct pcat_config *config, int sockfd) {
       memset(send_buf, 0, sizeof(send_buf));
       send_len = read(STDIN_FILENO, send_buf, sizeof(send_buf));
       if (send_len == -1) {
-        if (config->verbosity >= 2) fprintf(stderr, "An error occured when reading from standard input! Skipping message.");
+        if (config->verbosity >= 2) fprintf(stderr, "pcat: An error occured when reading from standard input! Skipping message.\n");
         send_len = 0;
       }
     }
@@ -310,7 +316,11 @@ void process_listen(struct pcat_config *config, int sockfd) {
             if (pfds[j].revents & POLLOUT) {
               if (config->verbosity >= 3)
                 printf("pcat: Echoing message to client #%d.\n", j-1);
-              send_all(pfds[j].fd, recv_buf, recv_len);
+              int send_rv = send_all(pfds[j].fd, recv_buf, recv_len);
+              if (send_rv < 0) {
+                if (config->verbosity >= 1) 
+                  printf("pcat: Could not echo message to client #%d.\n", j-1);
+              }
             } else {
               if (config->verbosity >= 1) 
                 printf("pcat: Could not echo message to client #%d.\n", j-1);
@@ -325,7 +335,11 @@ void process_listen(struct pcat_config *config, int sockfd) {
       if (pfds[i].revents & POLLOUT) {
         if (config->verbosity >= 3)
           printf("pcat: Sending message to client #%d.\n", i-1);
-        send_all(pfds[i].fd, send_buf, send_len);
+        int send_rv = send_all(pfds[i].fd, send_buf, send_len);
+        if (send_rv < 0) {
+          if (config->verbosity >= 1)
+            printf("pcat: Could not send message to client #%d.\n", i-1);
+        }
       } else {
         if (config->verbosity >= 1)
           printf("pcat: Could not send message to client #%d.\n", i-1);
@@ -388,14 +402,20 @@ void process_connect(struct pcat_config *config, int sockfd) {
       memset(send_buf, 0, sizeof(send_buf));
       send_len = read(STDIN_FILENO, send_buf, sizeof(send_buf));
       if (send_len == -1) {
-        if (config->verbosity >= 2) fprintf(stderr, "An error occured when reading from standard input! Skipping message.");
+        if (config->verbosity >= 2) fprintf(stderr, "pcat: An error occured when reading from standard input! Skipping message.\n");
         send_len = 0;
       }
     }
 
     if (sock_pollout) {
       if (send_len != 0) {
-        send_all(sockfd, send_buf, send_len);
+        int send_rv = send_all(sockfd, send_buf, send_len);
+        if (send_rv < 0) {
+          // Sending bytes has failed, either because the peer disconnected, or
+          // another issue.
+          fprintf(stderr, "pcat: Could not send bytes, an error has occured!\n");
+          exit(2);
+        }
       }
       send_len = 0;
     }
